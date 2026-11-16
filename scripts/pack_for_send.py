@@ -7,13 +7,19 @@
   2) ZIP   —— 册子 + 下载清单 + 验收表 打成一包
   3) 清单  —— 每册的编号范围, 方便对方核对收到的是哪一段
 
+默认不拆分(parts=1), 只把合并册本身整理到输出目录并附一份分册清单,
+让主公在对话里直接以【单个文件卡片】形式拿��, 方便拖到微信。
+需要分册时显式加 --parts N。
+
 用法:
-    python pack_for_send.py --pdf <合并册.pdf> --outdir <输出目录> [--parts 2]
+    python pack_for_send.py --pdf <合并册.pdf> --outdir <输出目录>            # 单册
+    python pack_for_send.py --pdf <合并册.pdf> --outdir <输出目录> --parts 2  # 分册
 """
 import argparse
 import csv
 import os
 import zipfile
+import shutil
 
 from pypdf import PdfReader, PdfWriter
 
@@ -22,7 +28,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pdf", required=True, help="合并册 PDF 路径")
     ap.add_argument("--outdir", default="outputs", help="输出目录")
-    ap.add_argument("--parts", type=int, default=2, help="分成几册")
+    ap.add_argument("--parts", type=int, default=1,
+                    help="分成几册(默认1=不拆, 主公要求就一个PDF方便)")
     ap.add_argument("--zip", dest="make_zip", action="store_true", help="同时打 ZIP 包")
     ap.add_argument("--extra", default="", help="ZIP 里额外附带的文件(逗号分隔)")
     ap.add_argument("--zip-full", action="store_true",
@@ -49,6 +56,16 @@ def main():
     groups = [starts[i:i + per] for i in range(0, len(starts), per)]
 
     parts = []
+    if len(groups) == 1 and a.parts <= 1:
+        # 不拆分: 直接把原册放进输出目录, 保持"就一个文件"
+        dst = os.path.join(a.outdir, os.path.basename(a.pdf))
+        if os.path.abspath(dst) != os.path.abspath(a.pdf):
+            shutil.copyfile(a.pdf, dst)
+        parts = [(dst, len(groups), starts[0] + 1,
+                  starts[-1] + (len(r.pages) - starts[-1]))]
+        print("单册: %s  %.2f MB" % (os.path.basename(dst),
+                                    os.path.getsize(dst) / 1048576))
+        groups = []
     for i, g in enumerate(groups, 1):
         p0 = g[0]
         p1 = min(g[-1] + 1, len(r.pages))

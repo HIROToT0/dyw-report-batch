@@ -227,11 +227,17 @@ def process(c, code, t, do_upload=True, force=False):
             if v not in (None, ""):
                 ss[dst] = v
                 filled.append(dst)
-    if ss.get("ling_qi") in (None, ""):
-        lq = days_between(ss.get("cheng_xing_ri_qi"), ss.get("shi_yan_ri_qi"))
-        if lq:
-            ss["ling_qi"] = lq
-            filled.append("ling_qi")
+    # 龄期**总是**按 成型日期→试验日期 重算, 不只在为空时算。
+    # 委托单的试验日期可能是后补的(2026-11-27 实例: 试验日期从空补成 2026-11-30),
+    # 龄期必须跟着变, 否则会留着上一次的错值(那次留着 7, 实际应是 28)。
+    # 算不出来(缺成型/试验日期)时保留原值, 不覆盖人工填的。
+    lq = days_between(ss.get("cheng_xing_ri_qi"), ss.get("shi_yan_ri_qi"))
+    if lq:
+        if ss.get("ling_qi") != lq:
+            filled.append("ling_qi(重算)")
+        ss["ling_qi"] = lq
+    elif ss.get("ling_qi") in (None, ""):
+        pass
     if ss.get("shi_yan_yi_qi") in (None, ""):
         ss["shi_yan_yi_qi"] = "\u2460\u2461"      # ①②
         filled.append("shi_yan_yi_qi")

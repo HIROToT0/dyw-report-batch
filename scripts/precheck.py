@@ -111,6 +111,19 @@ def main():
             probs.append("委托单缺试验日期(只读字段,需业务系统补)")
         if not (ss.get('cheng_xing_ri_qi') or '').strip():
             probs.append("委托单缺成型日期(龄期算不出)")
+        # 渲染字段的三个来源都要查: 可填写字段 / 只读字段 / 委托单 mustAttribute。
+        # 任一来源都取不到 -> 报告上该栏会是空白(2026-12-02 实例: 12156/11568
+        # 委托单"生产厂家"为空 -> 报告"砼生产厂家"栏空白, 上传成功但内容缺)。
+        ma = oi.get('mustAttribute') or ''
+        def _m(k):
+            for part in ma.split('~$#'):
+                if part.startswith(k + '&^*'):
+                    return part[len(k) + 3:].strip()
+            return ''
+        for dst, src, ma_key in (('chang_jia', 'sheng_chan_chang_jia', '生产厂家'),
+                                 ('gong_cheng_bu_wei', 'jie_gou_bu_wei', '结构部位')):
+            if not (ss.get(dst) or ss.get(src) or _m(ma_key)).strip():
+                probs.append("委托单缺%s(报告该栏会空白)" % ma_key)
         if not t['samples']: probs.append("台账无样品编号")
         if t['temp'] is None: probs.append("台账无温度")
         if t['hum'] is None: probs.append("台账无湿度")

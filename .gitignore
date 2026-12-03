@@ -10,3 +10,6 @@ docs/
 .dyw_*
 *credentials*
 *.pkl
+desktop/build/
+desktop/dist/
+desktop/*.spec

@@ -18,7 +18,31 @@
 | 下载 | 批量下载原始记录或电子报告（PDF / Word） |
 | 合并 | `merge_pdfs.py` 按台账顺序合并，加书签，列出多页文件 |
 
-## 快速开始
+## 桌面版（拖入台账即可操作）
+
+不想敲命令就用 `desktop/app.py` 封装的图形界面：
+
+1. 把台账 xlsx **拖进窗口**，或点「选择台账」
+2. 确认站点地址（首次填一次，之后从 `~/.workbuddy/dyw_site.txt` 读取）
+3. 点「一键全流程」：预检 → 编制上传 → 下载原始记录 → 合并成册 PDF
+
+也可以只勾选其中一个步骤单独跑；「强制重编」「演练」「只跑前 N 份」都有开关。
+输出统一放在台账同级的 `DYW输出_<台账名>/` 文件夹，日志实时显示在窗口里。
+
+源码打包：
+
+```bash
+pip install requests openpyxl pypdf windnd pyinstaller
+python -m PyInstaller --noconfirm --onefile --windowed \
+  --add-data "scripts;scripts" --hidden-import requests \
+  --hidden-import openpyxl --hidden-import pypdf --hidden-import windnd \
+  --name "DYW报告批量编制" desktop/app.py
+```
+
+Windows 下也可直接双击 `desktop/build.bat`。打包产物不加 `--selftest` 参数时正常启动；
+带 `--selftest` 会在临时目录写一份依赖自检报告。
+
+## 命令行快速开始
 
 ```bash
 # 依赖

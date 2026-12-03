@@ -22,7 +22,10 @@
 
 不想敲命令就用 `desktop/app.py` 封装的图形界面：
 
-1. **账号登录**：打开软件先弹出登录窗，填站点 / 账号 / 密码。这里用的是
+> 发行版 exe 会把站点地址写死在 `desktop/site.cfg` 里（该文件已 gitignore，
+> 只随打包结果分发，不进源码仓库）；源码版仍从 `DYW_BASE` 或登录窗读取。
+
+1. **账号登录**：打开软件先弹出登录窗，填账号 / 密码（站点已固定，只读）。这里用的是
    **报告系统网页的同一组账号密码**，不另建账号体系；登录时会强制向服务器验证，
    成功后写入 `~/.workbuddy/dyw_credentials_{prod|test}.json`，网页端和命令行脚本共用。
    主界面可随时点「切换账号」。
@@ -42,7 +45,8 @@ python -m PyInstaller --noconfirm --onefile --windowed \
   --name "DYW报告批量编制" desktop/app.py
 ```
 
-Windows 下也可直接双击 `desktop/build.bat`。打包产物不加 `--selftest` 参数时正常启动；
+Windows 下把 Python 加进 PATH，或先设 `PY=<你的python.exe>`，再双击 `desktop/build.bat`。
+打包产物不加 `--selftest` 参数时正常启动；
 带 `--selftest` 会在临时目录写一份依赖自检报告。
 
 ## 命令行快速开始

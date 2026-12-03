@@ -13,3 +13,6 @@ docs/
 desktop/build/
 desktop/dist/
 desktop/*.spec
+desktop/build-local.bat
+desktop/site.cfg
+*.log

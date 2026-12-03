@@ -44,6 +44,26 @@ def read_site():
     return os.getenv("DYW_BASE", "")
 
 
+def fixed_site():
+    """发行版内置固定站点：地址只放进 site.cfg（gitignore），不写进源码。
+
+    打包时 site.cfg 会被打进 exe；源码仓库里没有这个文件，也就不会泄露地址。
+    """
+    if getattr(sys, "frozen", False):
+        p = os.path.join(getattr(sys, "_MEIPASS", HERE), "site.cfg")
+    else:
+        p = os.path.join(HERE, "site.cfg")
+    if os.path.exists(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                s = f.read().strip().rstrip("/")
+            if s:
+                return s
+        except Exception:
+            pass
+    return ""
+
+
 def save_site(s):
     os.makedirs(WB, exist_ok=True)
     with open(SITE_FILE, "w", encoding="utf-8") as f:
@@ -135,6 +155,8 @@ class LoginDialog:
 
         rows = ttk.Frame(frm)
         rows.pack(fill="x")
+        fixed = fixed_site()
+        site = fixed or site
         u, p = read_cred(site)
         self.site_var = tk.StringVar(value=site)
         self.user_var = tk.StringVar(value=u)
@@ -147,6 +169,8 @@ class LoginDialog:
             ttk.Label(rows, text=lab, width=6).grid(row=i, column=0, sticky="w", pady=5)
             e = ttk.Entry(rows, textvariable=var, show=show or "", width=48)
             e.grid(row=i, column=1, sticky="ew", pady=5)
+            if i == 0 and fixed:
+                e.configure(state="readonly")   # 发行版网址固定，使用者不能改
             if show:
                 e.focus_set()
         rows.columnconfigure(1, weight=1)
@@ -276,12 +300,18 @@ class App:
                   font=("Microsoft YaHei UI", 9)).pack(anchor="w", pady=(2, 0))
 
         # ---------- 站点 ----------
+        self.fixed = fixed_site()
         st = ttk.Frame(top)
         st.pack(fill="x", pady=(8, 0))
         ttk.Label(st, text="站点：").pack(side="left")
-        self.site_var = tk.StringVar(value=self.site)
-        ttk.Entry(st, textvariable=self.site_var, width=62).pack(side="left", padx=(0, 6))
-        ttk.Button(st, text="保存站点", command=self.on_save_site).pack(side="left")
+        self.site_var = tk.StringVar(value=self.fixed or self.site)
+        site_entry = ttk.Entry(st, textvariable=self.site_var, width=62)
+        site_entry.pack(side="left", padx=(0, 6))
+        if self.fixed:
+            site_entry.configure(state="readonly")
+            ttk.Label(st, text="（发行版固定）", foreground="#888").pack(side="left")
+        else:
+            ttk.Button(st, text="保存站点", command=self.on_save_site).pack(side="left")
 
         # ---------- 选项 ----------
         opt = ttk.LabelFrame(root, text="选项", padding=10)
@@ -558,7 +588,7 @@ def main():
         session.update(site=site, user=user, pwd=pwd, name=name)
         root.deiconify()
 
-    dlg = LoginDialog(root, read_site(), logged_in)
+    dlg = LoginDialog(root, fixed_site() or read_site(), logged_in)
     root.wait_window(dlg.top)
     if not session:          # 用户点了取消
         root.destroy()

@@ -50,6 +50,35 @@ def save_site(s):
         f.write(s.strip())
 
 
+def site_tag(site):
+    """与 dyw_client 一致：test 站/正式站分开存凭证和 Cookie。"""
+    return "test" if "test." in site else "prod"
+
+
+def cred_path(site):
+    return os.path.join(WB, "dyw_credentials_%s.json" % site_tag(site))
+
+
+def read_cred(site):
+    p = cred_path(site)
+    if os.path.exists(p):
+        try:
+            import json
+            with open(p, encoding="utf-8") as f:
+                c = json.load(f)
+            return c.get("user", ""), c.get("pwd", "")
+        except Exception:
+            pass
+    return "", ""
+
+
+def save_cred(site, user, pwd):
+    import json
+    os.makedirs(WB, exist_ok=True)
+    with open(cred_path(site), "w", encoding="utf-8") as f:
+        json.dump({"user": user, "pwd": pwd}, f, ensure_ascii=False)
+
+
 def dec(p):
     """windnd 拖进来的是本地编码 bytes。"""
     if isinstance(p, bytes):
@@ -81,12 +110,139 @@ STEP_LABELS = [
 ]
 
 
+class LoginDialog:
+    """软件登录窗口。账号密码与太科报告系统网页完全一致，不另建账号体系。"""
+
+    def __init__(self, parent, site, on_success):
+        self.parent = parent
+        self.on_success = on_success
+        self.busy = False
+        self.result_q = queue.Queue()
+        self.top = tk.Toplevel(parent)
+        self.top.title("登录 · DYW 报告批量编制")
+        self.top.geometry("520x310")
+        self.top.resizable(False, False)
+        self.top.grab_set()
+        # 注意：启动时主窗口是 withdraw 状态，这里不能 transient(parent)，
+        # 否则登录窗会被父窗口一起藏起来。
+        self.top.deiconify()
+
+        frm = ttk.Frame(self.top, padding=22)
+        frm.pack(fill="both", expand=True)
+        ttk.Label(frm, text="账号登录", font=("Microsoft YaHei UI", 15, "bold")).pack(anchor="w")
+        ttk.Label(frm, text="使用报告系统网页的同一组账号密码",
+                  foreground="#666").pack(anchor="w", pady=(2, 14))
+
+        rows = ttk.Frame(frm)
+        rows.pack(fill="x")
+        u, p = read_cred(site)
+        self.site_var = tk.StringVar(value=site)
+        self.user_var = tk.StringVar(value=u)
+        self.pwd_var = tk.StringVar(value=p)
+
+        for i, (lab, var, show) in enumerate((
+                ("站点", self.site_var, None),
+                ("账号", self.user_var, None),
+                ("密码", self.pwd_var, "*"))):
+            ttk.Label(rows, text=lab, width=6).grid(row=i, column=0, sticky="w", pady=5)
+            e = ttk.Entry(rows, textvariable=var, show=show or "", width=48)
+            e.grid(row=i, column=1, sticky="ew", pady=5)
+            if show:
+                e.focus_set()
+        rows.columnconfigure(1, weight=1)
+
+        self.msg = tk.StringVar(value="")
+        ttk.Label(frm, textvariable=self.msg, foreground="#b00").pack(anchor="w", pady=(8, 0))
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x", pady=(16, 0))
+        self.btn_login = ttk.Button(btns, text="登 录", command=self.do_login)
+        self.btn_login.pack(side="right")
+        ttk.Button(btns, text="取消", command=self.cancel).pack(side="right", padx=(0, 8))
+        ttk.Label(btns, text="凭证只保存在本机 ~/.workbuddy",
+                  foreground="#888").pack(side="left")
+        self.top.bind("<Return>", lambda e: self.do_login())
+        # 子线程不能直接碰 Tk 控件（wait_window 时尤其会报 main thread is not in main loop），
+        # 统一把结果放队列，由主线程轮询处理。
+        self.top.after(100, self._poll)
+
+    def _set_msg(self, text, busy=False):
+        self.msg.set(text)
+        self.btn_login.configure(state="disabled" if busy else "normal")
+
+    def _poll(self):
+        try:
+            item = self.result_q.get_nowait()
+        except queue.Empty:
+            self.top.after(100, self._poll)
+            return
+        if item[0] == "ok":
+            self._ok(*item[1:])
+        else:
+            self._fail(item[1])
+
+    def do_login(self):
+        if self.busy:
+            return
+        site = self.site_var.get().strip().rstrip("/")
+        user, pwd = self.user_var.get().strip(), self.pwd_var.get()
+        if not site or not user or not pwd:
+            self.msg.set("站点、账号、密码都要填写")
+            return
+        self.busy = True
+        self._set_msg("正在验证账号…", busy=True)
+        threading.Thread(target=self._verify, args=(site, user, pwd), daemon=True).start()
+
+    def _verify(self, site, user, pwd):
+        try:
+            os.environ["DYW_BASE"] = site
+            os.environ["DYW_USER"] = user
+            os.environ["DYW_PWD"] = pwd
+            for m in ("dyw_client", "report_engine", "precheck", "fix_and_run",
+                      "download_records", "merge_pdfs"):
+                if m in sys.modules:
+                    importlib.reload(sys.modules[m])
+            import dyw_client
+            cli = dyw_client.DywClient(user=user, pwd=pwd)
+            info = cli.login(force=True)   # 强制真登录，不用已有 Cookie 冒充验证成功
+            # 服务器返回的用户名字段不固定，取不到就显示账号
+            name = ""
+            for k in ("kfuserName", "userName", "name", "realName",
+                      "kfuserId", "userId", "user"):
+                if isinstance(info, dict) and info.get(k):
+                    name = str(info[k])
+                    break
+            name = name or user
+            self.result_q.put(("ok", site, user, pwd, name))
+        except Exception as e:
+            self.result_q.put(("fail", "登录失败：%s" % e))
+
+    def _fail(self, text):
+        self.busy = False
+        self._set_msg(text)
+
+    def _ok(self, site, user, pwd, name):
+        save_site(site)
+        save_cred(site, user, pwd)
+        self.busy = False
+        self.top.grab_release()
+        self.on_success(site, user, pwd, name)
+        self.top.destroy()
+
+    def cancel(self):
+        self.top.grab_release()
+        self.top.destroy()
+
+
 class App:
-    def __init__(self, root):
+    def __init__(self, root, site="", user="", pwd="", display=""):
         self.root = root
         self.q = queue.Queue()
         self.ledger = ""
-        self.site = read_site()
+        self.site = site or read_site()   # 当前已登录的站点
+        self.login_site = self.site
+        self.user = user
+        self.pwd = pwd
+        self.display = display or user
         self.running = False
         self.worker = None
         root.title("DYW 报告批量编制")
@@ -153,8 +309,9 @@ class App:
         for key, label in STEP_LABELS:
             ttk.Button(btns, text=label.split(" ", 1)[1],
                        command=lambda k=key: self.run_one(k)).pack(side="left", padx=(6, 0))
-        ttk.Button(btns, text="打开输出文件夹", command=self.open_out).pack(side="right")
-        ttk.Button(btns, text="清空日志", command=self.clear_log).pack(side="right", padx=(0, 6))
+        ttk.Button(btns, text="切换账号", command=self.switch_account).pack(side="right")
+        ttk.Button(btns, text="打开输出文件夹", command=self.open_out).pack(side="right", padx=(6, 0))
+        ttk.Button(btns, text="清空日志", command=self.clear_log).pack(side="right", padx=(6, 0))
 
         # ---------- 日志 ----------
         logf = ttk.LabelFrame(root, text="运行日志", padding=4)
@@ -162,10 +319,11 @@ class App:
         self.log = scrolledtext.ScrolledText(logf, wrap="none", height=20,
                                              font=("Consolas", 9))
         self.log.pack(fill="both", expand=True)
-        self.status = tk.StringVar(value="就绪")
+        self.status = tk.StringVar(value="已登录：%s · 就绪" % self.display)
         ttk.Label(root, textvariable=self.status, foreground="#0a6b3d",
                   padding=(12, 0, 12, 8)).pack(anchor="w")
 
+        self._log("已登录：%s（站点 %s）\n" % (self.display, self.site))
         self._log("使用说明：① 拖入台账 xlsx → ② 确认站点 → ③ 点「一键全流程」。\n")
         self._log("输出目录：台账同级的 DYW输出_<台账名> 文件夹。\n")
         self.root.after(100, self._pump)
@@ -191,13 +349,27 @@ class App:
                     self.status.set(payload)
                 elif kind == "done":
                     self.running = False
-                    self.status.set(payload)
-                    for b in self.root.winfo_children():
-                        pass
+                    self.status.set("%s · %s" % (payload, self.display))
                     self.btn_all.configure(state="normal")
         except queue.Empty:
             pass
         self.root.after(100, self._pump)
+
+    def switch_account(self):
+        if self.running:
+            messagebox.showinfo("提示", "正在运行，等这一轮结束后再切换账号")
+            return
+        dlg = LoginDialog(self.root, self.site_var.get().strip().rstrip("/") or self.site,
+                          self._after_login)
+        self.root.wait_window(dlg.top)
+
+    def _after_login(self, site, user, pwd, name):
+        self.site = site
+        self.login_site = site
+        self.user, self.pwd, self.display = user, pwd, name
+        self.site_var.set(site)
+        self.status.set("已登录：%s · 就绪" % name)
+        self._log("已切换账号：%s（站点 %s）\n" % (name, site))
 
     def on_save_site(self):
         s = self.site_var.get().strip().rstrip("/")
@@ -205,8 +377,10 @@ class App:
             messagebox.showwarning("提示", "站点地址不能为空")
             return
         save_site(s)
-        self.site = s
-        self._log("站点已保存：%s\n" % s)
+        if s != self.login_site:
+            self._log("⚠ 站点已改为 %s，与当前登录站点不同；请点「切换账号」重新登录。\n" % s)
+        else:
+            self._log("站点已保存：%s\n" % s)
 
     def on_drop(self, paths):
         for p in paths:
@@ -253,8 +427,14 @@ class App:
             messagebox.showerror("错误", "台账文件不存在：%s" % self.ledger)
             return False
         site = self.site_var.get().strip().rstrip("/")
-        if site != self.site:
-            self.on_save_site()
+        if not self.user or not self.pwd:
+            messagebox.showinfo("提示", "请先登录")
+            self.switch_account()
+            return False
+        if site != self.login_site:
+            messagebox.showinfo("提示", "站点已变更，请用新站点重新登录")
+            self.switch_account()
+            return False
         return True
 
     def run_all(self):
@@ -279,8 +459,10 @@ class App:
         self.worker.start()
 
     def _work(self, steps):
-        site = self.site_var.get().strip().rstrip("/")
+        site = self.login_site
         os.environ["DYW_BASE"] = site
+        os.environ["DYW_USER"] = self.user
+        os.environ["DYW_PWD"] = self.pwd
         os.environ["DYW_LEDGER"] = self.ledger
         os.environ["DYW_OUT"] = os.path.join(self.workdir, "docs", "批量执行结果_完整流程.csv")
         os.makedirs(os.path.join(self.workdir, "docs"), exist_ok=True)
@@ -364,11 +546,26 @@ def main():
             f.write("\n".join(out))
         return
     root = tk.Tk()
+    root.withdraw()
     try:
         root.iconbitmap(default="")
     except Exception:
         pass
-    App(root)
+
+    session = {}
+
+    def logged_in(site, user, pwd, name):
+        session.update(site=site, user=user, pwd=pwd, name=name)
+        root.deiconify()
+
+    dlg = LoginDialog(root, read_site(), logged_in)
+    root.wait_window(dlg.top)
+    if not session:          # 用户点了取消
+        root.destroy()
+        return
+
+    App(root, site=session["site"], user=session["user"],
+        pwd=session["pwd"], display=session["name"])
     root.mainloop()
 
 
